@@ -27,7 +27,7 @@ final class SpikeLog: @unchecked Sendable {
     f.locale = Locale(identifier: "en_US_POSIX")
     f.dateFormat = "yyyyMMdd-HHmmss"
     fileURL = docs.appendingPathComponent("spike-\(f.string(from: Date())).log")
-    write("start \(fileURL.lastPathComponent)")
+    write("start \(fileURL.lastPathComponent) build=classic-sdk1.0.1")
     Task { @MainActor in
       UIDevice.current.isBatteryMonitoringEnabled = true
     }

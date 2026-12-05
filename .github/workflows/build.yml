@@ -2,7 +2,7 @@ name: Сборка пробы
 
 on:
   push:
-    branches: [main]
+    branches: [main, classic]
     paths-ignore:
       - 'ci/**'
       - 'README.md'
@@ -23,8 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Исходники Meta (ветка main)
-        run: git clone --depth 1 https://github.com/meta/meta-wearables-dat-ios.git meta
+      - name: Исходники Meta (пин bbae597 — последняя эра SDK 1.0.1; текущий main уже 1.1.0, ему нужна прошивка V130)
+        run: |
+          git clone --depth 1 https://github.com/facebook/meta-wearables-dat-ios.git meta
+          git -C meta fetch --depth 1 origin bbae597cd1c748cd29b9375a1624a8d75b1c9e14
+          git -C meta checkout -q FETCH_HEAD
+          git -C meta log -1 --format='Meta: %h %s'
+          grep -A3 'kind = exactVersion' meta/samples/CameraAccess/CameraAccess.xcodeproj/project.pbxproj | head -2
 
       - name: Xcode
         run: |
@@ -57,14 +62,24 @@ jobs:
           rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
           zip -qr OchkiProba-unsigned.ipa Payload
           ls -la OchkiProba-unsigned.ipa
-          plutil -p Payload/CameraAccess.app/Info.plist | grep -E "CFBundleIdentifier|CFBundleDisplayName|UIFileSharingEnabled" || true
+          echo "--- транспортные ключи собранного приложения:"
+          plutil -p Payload/CameraAccess.app/Info.plist | grep -E "CFBundleIdentifier|CFBundleDisplayName|UIFileSharingEnabled|UIBackgroundModes|UISupportedExternalAccessoryProtocols|NSBonjourServices|NSLocalNetworkUsageDescription|NSBluetooth" || true
+          plutil -p Payload/CameraAccess.app/Info.plist | grep -q "UISupportedExternalAccessoryProtocols" || { echo "ОШИБКА: Classic-ключи не попали в сборку"; exit 1; }
+          plutil -p Payload/CameraAccess.app/Info.plist | grep -q "com.meta.ar.wearable" || { echo "ОШИБКА: протокол com.meta.ar.wearable отсутствует"; exit 1; }
+          if plutil -p Payload/CameraAccess.app/Info.plist | grep -q "NSBonjourServices"; then echo "ОШИБКА: Wi-Fi-ключи Bonjour не убраны"; exit 1; fi
+          if plutil -p Payload/CameraAccess.app/Info.plist | grep -q "NSLocalNetworkUsageDescription"; then echo "ОШИБКА: Wi-Fi-ключ LocalNetwork не убран"; exit 1; fi
+          echo "OK: сборка в конфигурации Bluetooth Classic"
 
       - name: Релиз с IPA
         uses: softprops/action-gh-release@v2
         with:
           tag_name: proba-${{ github.run_number }}
-          name: Проба ${{ github.run_number }}
-          body: Неподписанный IPA примера Meta CameraAccess с патчами ochki-proba (фон не закрывает сессию, журнал spike-*.log). Подписать и поставить через Sideloadly.
+          name: Проба ${{ github.run_number }} (Classic)
+          body: |
+            Неподписанный IPA примера Meta CameraAccess: патчи ochki-proba + транспорт Bluetooth Classic
+            (external-accessory + com.meta.ar.wearable, Wi-Fi-ключи убраны) — обход Wi-Fi-join из issue #354.
+            SDK 1.0.1 (пин bbae597; текущий main уже 1.1.0 под прошивку V130, а очки на 129.0.0.295.378).
+            Подписать и поставить через Sideloadly поверх прежней установки, данные не удалять.
           files: |
             OchkiProba-unsigned.ipa
 

@@ -4,7 +4,8 @@
 Запуск: python3 patches/apply.py <путь к samples/CameraAccess>
 1) уход в фон не закрывает сессию и поток;
 2) журнал SpikeLog (кадры, заряд, тепло, состояние приложения, события);
-3) Info.plist: папка Documents видна в «Файлах», имя приложения «Очки проба».
+3) Info.plist: папка Documents видна в «Файлах», имя приложения «Очки проба»;
+4) транспорт Bluetooth Classic вместо Wi-Fi-join (ветка classic, 05.12.2026).
 Каждая замена проверяется на ровно одно совпадение: изменился пример — скрипт падает, а не молчит.
 """
 import pathlib
@@ -76,6 +77,25 @@ info = plistlib.loads(plist_path.read_bytes())
 info["UIFileSharingEnabled"] = True
 info["LSSupportsOpeningDocumentsInPlace"] = True
 info["CFBundleDisplayName"] = "Очки проба"
+
+# 6. SPIKE (classic, 05.12.2026): транспорт Bluetooth Classic вместо Wi-Fi-join.
+#    Рецепт сотрудника Meta в issue #354 (для SDK 1.0.x): добавить external-accessory в
+#    UIBackgroundModes, добавить UISupportedExternalAccessoryProtocols с com.meta.ar.wearable,
+#    убрать NSBonjourServices и NSLocalNetworkUsageDescription, Bluetooth-ключи оставить.
+#    Прошивка очков 129.0.0.295.378 < V130 (минимум SDK 1.1.0) — остаёмся на SDK 1.0.1.
+assert "NSLocalNetworkUsageDescription" in info, "в примере нет Wi-Fi-ключа LocalNetwork — рецепт неприменим, пример изменился"
+assert "NSBonjourServices" in info, "в примере нет Bonjour — рецепт неприменим, пример изменился"
+modes = info.get("UIBackgroundModes", [])
+assert "bluetooth-central" in modes, "нет bluetooth-central — рецепт рассчитан на пример с ним"
+assert "external-accessory" not in modes, "external-accessory уже есть — Classic уже включён?"
+del info["NSLocalNetworkUsageDescription"]
+del info["NSBonjourServices"]
+if "external-accessory" not in modes:
+    modes.append("external-accessory")
+info["UIBackgroundModes"] = modes
+info["UISupportedExternalAccessoryProtocols"] = ["com.meta.ar.wearable"]
+assert "NSBluetoothAlwaysUsageDescription" in info, "нет NSBluetoothAlwaysUsageDescription"
 plist_path.write_bytes(plistlib.dumps(info))
 
 print("патчи применены:", vm_path, plist_path)
+print("транспорт: Bluetooth Classic (external-accessory + com.meta.ar.wearable, Wi-Fi-ключи убраны)")
