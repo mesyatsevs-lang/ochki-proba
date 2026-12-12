@@ -43,7 +43,12 @@ public final class BVAudioEngine: @unchecked Sendable {
   // MARK: - Разрешение микрофона
 
   /// Запрос разрешения (iOS): вызывает completion с true/false. На macOS — сразу true.
-  public static func requestMicPermission(_ completion: @escaping (Bool) -> Void) {
+  /// completion обязан быть @Sendable: iOS API отдают ответ в своих очередях,
+  /// и шлюзовой прыжок DispatchQueue.main.async (Swift 6 app-таргет) захватывает
+  /// его в @Sendable-замыкание — обычное замыкание там = «sending risks data races»
+  /// (CI 13, CameraViewModel.swift:2257/2261). Класс панели — @unchecked Sendable,
+  /// вызывающее замыкание с [weak self] остаётся совместимым.
+  public static func requestMicPermission(_ completion: @escaping @Sendable (Bool) -> Void) {
     #if os(iOS)
     if #available(iOS 17.0, *) {
       AVAudioApplication.requestRecordPermission { ok in
