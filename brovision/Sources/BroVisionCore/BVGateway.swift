@@ -12,7 +12,10 @@ import Foundation
 public struct BVGatewayConfig: Sendable, Equatable {
   public var url: URL
   public var password: String
-  public var clientId: String = "bro-ochki-proba"
+  // client.id и client.mode — закрытые перечни шлюза (client-info.ts:
+  // GATEWAY_CLIENT_IDS / GATEWAY_CLIENT_MODES), произвольное значение отвергается.
+  public var clientId: String = "openclaw-ios"
+  public var clientMode: String = "ui"
   public var version: String = "0.1.0"
   public var platform: String = "ios"
 
@@ -117,7 +120,7 @@ public final class BVGatewayClient: @unchecked Sendable {
         "id": config.clientId,
         "version": config.version,
         "platform": config.platform,
-        "mode": "operator",
+        "mode": config.clientMode,
       ],
       "role": "operator",
       "scopes": ["operator.read", "operator.write"],

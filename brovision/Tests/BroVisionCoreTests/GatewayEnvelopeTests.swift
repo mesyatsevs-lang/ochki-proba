@@ -92,11 +92,18 @@ final class GatewayEnvelopeTests: XCTestCase {
 
   func testConnectParamsShape() throws {
     // параметры connect собираются в BVGatewayClient, но их форма проверяется здесь:
-    // minProtocol/maxProtocol=4, client{id,version,platform,mode}, role, scopes, auth
+    // minProtocol/maxProtocol=4, client{id,version,platform,mode}, role, scopes, auth.
+    // client.id/client.mode — закрытые перечисления шлюза (client-info.ts:
+    // GATEWAY_CLIENT_IDS = webchat-ui, openclaw-control-ui, openclaw-browser-copilot,
+    // openclaw-tui, webchat, cli, gateway-client, openclaw-macos, openclaw-linux,
+    // openclaw-ios, openclaw-watchos, openclaw-android, node-host, openclaw-worker,
+    // test, fingerprint, openclaw-probe; GATEWAY_CLIENT_MODES = webchat, cli, ui,
+    // backend, node, worker, probe, test). Произвольные значения живой шлюз
+    // отвергает INVALID_REQUEST (проверено gateway-handshake-test 12.12.2026).
     let params: [String: Any] = [
       "minProtocol": 4,
       "maxProtocol": 4,
-      "client": ["id": "bro-ochki-proba", "version": "0.1.0", "platform": "ios", "mode": "operator"],
+      "client": ["id": "openclaw-ios", "version": "0.1.0", "platform": "ios", "mode": "ui"],
       "role": "operator",
       "scopes": ["operator.read", "operator.write"],
       "auth": ["password": "secret"],
