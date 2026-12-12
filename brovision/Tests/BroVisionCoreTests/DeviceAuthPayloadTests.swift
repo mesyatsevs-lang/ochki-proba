@@ -109,8 +109,13 @@ final class DeviceAuthPayloadTests: XCTestCase {
     let sigData = try XCTUnwrap(decodeBase64URL(signature))
     XCTAssertTrue(key.publicKey.isValidSignature(sigData, for: Data(payload.utf8)))
     XCTAssertFalse(key.publicKey.isValidSignature(sigData, for: Data((payload + "x").utf8)))
-    // Ed25519 детерминирован: та же подпись на тот же payload
-    XCTAssertEqual(BVDeviceIdentityStore.sign(payload: payload, with: key), signature)
+    // CryptoKit подписывает Ed25519 со случайным нонсом (hedged): две подписи одного
+    // payload различаются байтами, но ОБЕ обязаны проверяться открытым ключом по
+    // тем же байтам payload (доказано прогоном CI 12: подписи разные, обе валидны).
+    // Детерминизм был свойством Node crypto из проверки контракта, не CryptoKit;
+    // шлюзу нужна валидная подпись, не побайтовое совпадение.
+    let sig2 = try XCTUnwrap(decodeBase64URL(BVDeviceIdentityStore.sign(payload: payload, with: key)))
+    XCTAssertTrue(key.publicKey.isValidSignature(sig2, for: Data(payload.utf8)), "повторная подпись обязана проверяться тем же открытым ключом")
   }
 
   func testMaterialCarriesIdAndPublicKey() {
