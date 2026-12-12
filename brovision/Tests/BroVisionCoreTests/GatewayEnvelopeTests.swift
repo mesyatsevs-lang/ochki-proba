@@ -1,7 +1,10 @@
 // GatewayEnvelopeTests.swift — конверт Gateway WS v4 без сети: кодирование запросов
 // и разбор ответов по точному wire-формату (frames.ts). Ничего не выдумано:
 // золотые строки взяты из схемы полей {type,id,method,params} / {type,event,payload}
-// / {type,res,id,ok,payload|error{code,message}}.
+// / {type,res,id,ok,payload|error{code,message,details}}.
+// challenge хранит ts (подпись устройства ставится на время сервера), в ошибке
+// сохраняется details — по коду PAIRING_REQUIRED приложение ждёт одобрения
+// устройства ( requestId → openclaw devices approve на шлюзе).
 
 import Foundation
 import XCTest
@@ -30,26 +33,39 @@ final class GatewayEnvelopeTests: XCTestCase {
     XCTAssertNil(obj["params"])
   }
 
-  func testParseChallenge() throws {
+  func testParseChallengeCarriesServerTs() throws {
+    // ts — число (мс сервера): на нём стоит подпись устройства, строка = 0 →
+    // шлюз отвергнет подпись по skew (DEVICE_SIGNATURE_SKEW_MS = 120 000).
     let json = #"{"type":"event","event":"connect.challenge","payload":{"nonce":"abc123","ts":1702345678}}"#
     let parsed = BVWire.parse(Data(json.utf8))
-    guard case let .challenge(nonce) = parsed else {
+    guard case let .challenge(nonce, ts) = parsed else {
       return XCTFail("ожидался challenge, получено \(String(describing: parsed))")
     }
     XCTAssertEqual(nonce, "abc123")
+    XCTAssertEqual(ts, 1702345678)
   }
 
-  func testParseChallengeWithoutNonceIsEmpty() {
+  func testParseChallengeWithoutNonceIsEmptyAndTsZero() {
     let json = #"{"type":"event","event":"connect.challenge","payload":{"ts":1}}"#
-    guard case let .challenge(nonce) = BVWire.parse(Data(json.utf8)) else {
+    guard case let .challenge(nonce, ts) = BVWire.parse(Data(json.utf8)) else {
       return XCTFail("ожидался challenge")
     }
     XCTAssertEqual(nonce, "")
+    XCTAssertEqual(ts, 0)
+  }
+
+  func testParseChallengeRejectsStringTs() {
+    // строковый ts не принимается: подпись по нему всё равно отвергли бы
+    let json = #"{"type":"event","event":"connect.challenge","payload":{"nonce":"n","ts":"1702345678"}}"#
+    guard case let .challenge(_, ts) = BVWire.parse(Data(json.utf8)) else {
+      return XCTFail("ожидался challenge")
+    }
+    XCTAssertEqual(ts, 0)
   }
 
   func testParseHelloOkResponse() throws {
     let json = #"{"type":"res","id":"bv-1","ok":true,"payload":{"type":"hello-ok","protocol":4}}"#
-    guard case let .response(id, ok, payload, code, message) = BVWire.parse(Data(json.utf8)) else {
+    guard case let .response(id, ok, payload, code, message, details) = BVWire.parse(Data(json.utf8)) else {
       return XCTFail("ожидался response")
     }
     XCTAssertEqual(id, "bv-1")
@@ -58,17 +74,38 @@ final class GatewayEnvelopeTests: XCTestCase {
     XCTAssertEqual(payload["protocol"] as? Int, 4)
     XCTAssertNil(code)
     XCTAssertNil(message)
+    XCTAssertNil(details)
   }
 
   func testParseErrorResponse() {
     let json = #"{"type":"res","id":"bv-2","ok":false,"error":{"code":"BAD_AUTH","message":"неверный пароль","retryable":false}}"#
-    guard case let .response(id, ok, _, code, message) = BVWire.parse(Data(json.utf8)) else {
+    guard case let .response(id, ok, _, code, message, details) = BVWire.parse(Data(json.utf8)) else {
       return XCTFail("ожидался response")
     }
     XCTAssertEqual(id, "bv-2")
     XCTAssertFalse(ok)
     XCTAssertEqual(code, "BAD_AUTH")
     XCTAssertEqual(message, "неверный пароль")
+    XCTAssertNil(details)
+  }
+
+  func testParsePairingRequiredKeepsRequestInDetails() throws {
+    // Живой отказ шлюза удалённому устройству (проверено 13.12): res не-ok с
+    // error.details{code:PAIRING_REQUIRED, requestId, waitForResolution…} —
+    // приложение показывает «ждёт одобрения» и входит заново после approve.
+    let json = #"{"type":"res","id":"bv-3","ok":false,"error":{"code":"PAIRING_REQUIRED","message":"pairing required","details":{"code":"PAIRING_REQUIRED","requestId":"req-abc-123","waitForResolution":true,"recommendedNextStep":"wait_then_retry"}}}"#
+    let parsed = BVWire.parse(Data(json.utf8))
+    guard case let .response(id, ok, payload, code, message, details) = parsed else {
+      return XCTFail("ожидался response, получено \(String(describing: parsed))")
+    }
+    XCTAssertEqual(id, "bv-3")
+    XCTAssertFalse(ok)
+    XCTAssertTrue(payload.isEmpty)
+    XCTAssertEqual(code, "PAIRING_REQUIRED")
+    XCTAssertEqual(message, "pairing required")
+    let d = try XCTUnwrap(details)
+    XCTAssertEqual(d.code, "PAIRING_REQUIRED")
+    XCTAssertEqual(d.requestId, "req-abc-123")
   }
 
   func testParseOtherEventWithSeq() {
@@ -92,20 +129,21 @@ final class GatewayEnvelopeTests: XCTestCase {
 
   func testConnectParamsShape() throws {
     // параметры connect собираются в BVGatewayClient, но их форма проверяется здесь:
-    // minProtocol/maxProtocol=4, client{id,version,platform,mode}, role, scopes, auth.
-    // client.id/client.mode — закрытые перечисления шлюза (client-info.ts:
-    // GATEWAY_CLIENT_IDS = webchat-ui, openclaw-control-ui, openclaw-browser-copilot,
-    // openclaw-tui, webchat, cli, gateway-client, openclaw-macos, openclaw-linux,
-    // openclaw-ios, openclaw-watchos, openclaw-android, node-host, openclaw-worker,
-    // test, fingerprint, openclaw-probe; GATEWAY_CLIENT_MODES = webchat, cli, ui,
-    // backend, node, worker, probe, test). Произвольные значения живой шлюз
-    // отвергает INVALID_REQUEST (проверено gateway-handshake-test 12.12.2026).
+    // minProtocol/maxProtocol=4, client{id,version,platform,deviceFamily,mode}, role,
+    // scopes, auth. client.id/client.mode — закрытые перечисления шлюза
+    // (client-info.ts: GATEWAY_CLIENT_IDS/MODES; произвольное значение живой шлюз
+    // отвергает INVALID_REQUEST — проверено gateway-handshake-test 12.12.2026).
+    // deviceFamily в клиентском блоке обязателен: сервер восстанавливает по нему
+    // payload v3 для проверки подписи (device signature invalid без него, 13.12).
     let params: [String: Any] = [
       "minProtocol": 4,
       "maxProtocol": 4,
-      "client": ["id": "openclaw-ios", "version": "0.1.0", "platform": "ios", "mode": "ui"],
+      "client": [
+        "id": "openclaw-ios", "version": "0.1.0", "platform": "ios",
+        "deviceFamily": "iphone", "mode": "ui",
+      ],
       "role": "operator",
-      "scopes": ["operator.read", "operator.write"],
+      "scopes": ["operator.talk"],
       "auth": ["password": "secret"],
     ]
     let data = try XCTUnwrap(BVWire.encodeRequest(id: "bv-9", method: "connect", params: params))
@@ -115,8 +153,10 @@ final class GatewayEnvelopeTests: XCTestCase {
     XCTAssertEqual(p["minProtocol"] as? Int, 4)
     XCTAssertEqual(p["maxProtocol"] as? Int, 4)
     XCTAssertEqual(p["role"] as? String, "operator")
-    XCTAssertEqual((p["client"] as? [String: Any])?["platform"] as? String, "ios")
+    let client = try XCTUnwrap(p["client"] as? [String: Any])
+    XCTAssertEqual(client["platform"] as? String, "ios")
+    XCTAssertEqual(client["deviceFamily"] as? String, "iphone")
     XCTAssertEqual((p["auth"] as? [String: Any])?["password"] as? String, "secret")
-    XCTAssertEqual((p["scopes"] as? [String])?.sorted(), ["operator.read", "operator.write"])
+    XCTAssertEqual(p["scopes"] as? [String], ["operator.talk"])
   }
 }

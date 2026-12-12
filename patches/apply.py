@@ -85,6 +85,8 @@ core_dir = pathlib.Path(__file__).parent.parent / "brovision" / "Sources" / "Bro
 expected_core = [
     "BVModels.swift", "BVJPEG.swift", "BVPipeline.swift",
     "BVWire.swift", "BVGateway.swift", "BVLiveLink.swift",
+    # 13.12: идентичность устройства (Keychain + v3 подпись) и аудио (микрофон/звук)
+    "BVDeviceIdentity.swift", "BVAudio.swift",
 ]
 present = sorted(p.name for p in core_dir.glob("*.swift"))
 assert present == sorted(expected_core), (
@@ -145,6 +147,11 @@ assert "NSBluetoothAlwaysUsageDescription" in info, "нет NSBluetoothAlwaysUsa
 ats = info.get("NSAppTransportSecurity", {})
 ats["NSAllowsLocalNetworking"] = True
 info["NSAppTransportSecurity"] = ats
+# live-online (13.12): микрофон для голосового Бро; без ключа система даёт отказ доступу
+assert "NSMicrophoneUsageDescription" not in info, "описание микрофона уже есть — пример изменился?"
+info["NSMicrophoneUsageDescription"] = (
+    "Голосовой Бро: микрофон нужен, чтобы говорить с ассистентом и получать ответы вслух."
+)
 plist_path.write_bytes(plistlib.dumps(info))
 
 print("патчи применены:", vm_path, plist_path, main_view)

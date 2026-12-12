@@ -1,12 +1,17 @@
 
-// ==== BroVision · live-online (12.12.2026) ==================================
-// Адаптер ядра BroVisionCore (дописан выше) к приложению пробы:
-//   кадры CameraViewModel → downscale ≤768 + JPEG 0.5 → конвейер BVFramePipeline
-//   → панель: Start/Pause/Stop, состояние, маркер кадра, вопрос-ответ.
-// Честность по заданию v2: пароль шлюза живёт только в памяти (SecureField,
-// в файл не пишется); по умолчанию ничего не захватывается и не отправляется —
-// до нажатия «Старт» конвейер выключен; кадры идут в ОТДЕЛЬНУЮ сессию пробы
-// (talk.client.create с ключом bro-ochki-*), не в разговор Бро владельца.
+// ==== BroVision · live-online голос (13.12.2026) =============================
+// Адаптер ядра BroVisionCore (дописано выше) к приложению пробы:
+//   кадры CameraViewModel → downscale ≤768 + JPEG 0.5 → BVFramePipeline
+//   → та же голосовая сессия: BVAudioEngine (микрофон 16 кГц / звук 24 кГц)
+//   + BVLiveLink (кадры, аудио, транскрипты) → голосовой Бро.
+// Подключение к шлюзу — с идентичностью устройства (BVDeviceIdentity):
+// пароль без устройства получает пустые права; удалённый клиент первый раз
+// ждёт одобрения (PAIRING_REQUIRED → одобрение на шлюзе → автопереподключение).
+// Честность состояний: камера, шлюз и голос показываются РАЗДЕЛЬНО —
+// «подключён» не выводится, когда работает только камера.
+// Пароль шлюза живёт только в памяти (SecureField, в файл не пишется); до
+// нажатия «Старт» ничего не захватывается и не отправляется. Кадры и голос идут
+// в сессию пробы (bro-ochki-*), разговор Бро владельца не затрагивается.
 // ============================================================================
 
 import SwiftUI
@@ -19,9 +24,37 @@ final class BroVisionBridge: ObservableObject, @unchecked Sendable {
 
   static let shared = BroVisionBridge()
 
+  // MARK: - Фазы шлюза (отдельно от камеры и голоса)
+
+  enum GWPhase: Equatable {
+    case off
+    case connecting
+    case waitingApproval(requestId: String?)
+    case connected(scopes: [String])
+    case failed(String)
+
+    var line: String {
+      switch self {
+      case .off: return "отключён"
+      case .connecting: return "подключаюсь…"
+      case .waitingApproval(let rid):
+        let tail = rid.map { " · запрос \($0.prefix(8))…" } ?? ""
+        return "⏳ устройство ждёт одобрения на шлюзе\(tail)"
+      case .connected(let scopes):
+        return "подключён · права: \(scopes.joined(separator: ", "))"
+      case .failed(let message): return "ошибка: \(message)"
+      }
+    }
+  }
+
   // MARK: - Публикация для панели
 
   @Published var started = false
+  @Published var gwPhase: GWPhase = .off
+  @Published var voiceOn = false
+  @Published var broSpeaking = false
+  @Published var micLevel: Double = 0
+  @Published var transcripts: [String] = []
   @Published var stateLine = BVCameraLinkState.off.markerLine
   @Published var lastFrameLine = "кадров ещё не было"
   @Published var answerText = ""
@@ -40,10 +73,18 @@ final class BroVisionBridge: ObservableObject, @unchecked Sendable {
   private var pipeline = BVFramePipeline()
   private var gateway: BVGatewayClient?
   private var link: BVLiveLink?
+  private var audio: BVAudioEngine?
   private var timer: Timer?
   private var lastDecodeMs: UInt64 = 0
 
-  // jpeg отправляемых кадров — рядом с очередью конвейера, не больше 4
+  /// Поколение запуска: Старт/Стоп инкрементят, все отложенные продолжения
+  /// (переподключение, колбэки) обязаны сверить токен — иначе Стоп не отменяет.
+  private var runToken = 0
+  private var reconnectAttempts = 0
+  private var reconnectSeq = 0   // выигрывает последнее запланированное переподключение
+  private let maxReconnects = 5
+
+  // jpeg отправляемых кадров — доступ только под bgq; не больше 4
   private var frameOrder: [String] = []
   private var frameData: [String: Data] = [:]
 
@@ -125,51 +166,262 @@ final class BroVisionBridge: ObservableObject, @unchecked Sendable {
     return UIImage(cgImage: cg).jpegData(compressionQuality: 0.5)
   }
 
-  // MARK: - Сессия
+  // MARK: - Запуск сессии (шлюз → голос → камера)
 
   func startSession() {
     guard !started else { return }
+    if case .connecting = gwPhase { return }
+    if case .waitingApproval = gwPhase { return }
     errorText = nil
     answerText = ""
+    transcripts = []
+    reconnectAttempts = 0
+    reconnectSeq += 1   // гасит отложенные переподключения прошлого запуска
     saveConfig()
     guard let url = URL(string: gatewayUrlField), !passwordField.isEmpty else {
       errorText = "нужны адрес шлюза и пароль"
       return
     }
-    let gw = BVGatewayClient(config: BVGatewayConfig(url: url, password: passwordField))
-    let lk = BVLiveLink(gateway: gw, sessionKey: sessionKeyField)
-    gw.onClose = { [weak self] code, reason in
-      // потеря шлюза: очередь чистится, сессия не считается ошибкой (стенд №7)
-      self?.pipeline.clearQueue(reason: "шлюз закрыт (\(code))")
-      self?.refreshUI()
+    runToken += 1
+    let token = runToken
+    setPhase(.connecting)
+    openEverything(gatewayURL: url, token: token)
+  }
+
+  private func setPhase(_ phase: GWPhase) {
+    DispatchQueue.main.async { self.gwPhase = phase }
+  }
+
+  private func openEverything(gatewayURL url: URL, token: Int) {
+    let identity = BVDeviceIdentityStore()
+    let key: Curve25519.Signing.PrivateKey
+    do {
+      let loaded = try identity.loadOrCreate()
+      key = loaded.privateKey
+    } catch {
+      DispatchQueue.main.async {
+        guard self.runToken == token else { return }
+        self.setPhase(.failed("ключ устройства: \(error.localizedDescription)"))
+      }
+      return
     }
+
+    let config = BVGatewayConfig(url: url, password: passwordField)
+    let gw = BVGatewayClient(config: config, identity: identity)
+    let lk = BVLiveLink(gateway: gw, sessionKey: sessionKeyField)
+
+    // токен устройства пришёл — сохраняем в Keychain, следующий вход без одобрения
+    gw.onDeviceToken = { deviceToken in
+      try? identity.save(.init(privateKeyRaw: key.rawRepresentation, deviceToken: deviceToken))
+    }
+    gw.onEvent = { [weak self] event, payload in
+      self?.handleGatewayEvent(event, payload: payload, token: token)
+    }
+    gw.onClose = { [weak self] code, reason in
+      // потеря шлюза: очередь чистится, старые кадры после возврата не пересылаются
+      self?.pipeline.clearQueue(reason: "шлюз закрыт (\(code))")
+      self?.handleGatewayClosed(code: code, reason: reason, token: token)
+    }
+    // шлюз храним сразу: во время ожидания одобрения Стоп должен уметь закрыть сокет
+    gateway = gw
+
     Task { [weak self] in
       guard let self else { return }
       do {
         _ = try await gw.connect(timeoutMs: 10_000)
+        guard self.runToken == token else {
+          await lk.finish()
+          gw.close()
+          return
+        }
         let model = try await lk.start(setupTimeoutMs: 12_000)
+        guard self.runToken == token else {
+          await lk.finish()
+          gw.close()
+          return
+        }
         var cfg = BVFramePipeline.Config()
         cfg.sessionId = self.sessionKeyField
         self.pipeline.updateConfig(cfg)
         _ = self.pipeline.start(nowMs: self.nowMs())
-        self.gateway = gw
-        self.link = lk
+        let scopes = gw.grantedScopes
         DispatchQueue.main.async {
+          guard self.runToken == token else { return }
+          self.link = lk
           self.started = true
-          self.errorText = nil
+          self.gwPhase = .connected(scopes: scopes)
           self.stateLine = "сессия открыта\(model.map { " · \($0)" } ?? "")"
           self.startTimer()
         }
+        self.startVoice(token: token)
       } catch {
+        guard self.runToken == token else { return }
+        // ожидаемая фаза удалённого клиента: ждём одобрения устройства,
+        // сокет жив — решение придёт событием device.pair.resolved
+        if case BVGatewayError.pairingRequired(let requestId) = error {
+          self.setPhase(.waitingApproval(requestId: requestId))
+          return
+        }
         await lk.finish()
         gw.close()
+        let message = error.localizedDescription
         DispatchQueue.main.async {
-          self.errorText = "не открылось: \(error.localizedDescription)"
+          guard self.runToken == token else { return }
+          if self.gateway === gw { self.gateway = nil }
+          self.errorText = "не открылось: \(message)"
           self.started = false
         }
+        self.setPhase(.failed(message))
       }
     }
   }
+
+  /// События шлюза во время ожидания одобрения устройства.
+  private func handleGatewayEvent(_ event: String, payload: Any, token: Int) {
+    guard event == "device.pair.resolved",
+      let dict = payload as? [String: Any],
+      let decision = dict["decision"] as? String
+    else { return }
+    DispatchQueue.main.async {
+      guard self.runToken == token else { return }
+      switch decision {
+      case "approved":
+        // закрываем ждущий сокет сами (close подавляет onClose) и входим заново —
+        // теперь с deviceToken, без повторного одобрения
+        self.gateway?.close()
+        self.gateway = nil
+        self.scheduleReconnect(delay: 0.5, token: token)
+      case "rejected":
+        self.setPhase(.failed("устройство отклонено на шлюзе"))
+      case "expired":
+        self.setPhase(.failed("запрос одобрения истёк — нажмите Старт ещё раз"))
+      default:
+        break
+      }
+    }
+  }
+
+  /// Закрытие сокета шлюза. До нас это доходит ТОЛЬКО от сервера: собственный
+  /// close() подавляет onClose (closedByUs в BVGatewayClient). Ждущий одобрения
+  /// сокет шлюз закрывает сам после решения — если событие решения не догнало,
+  /// переподключаемся вслепую (одобренное устройство шлюз впустит).
+  private func handleGatewayClosed(code: Int, reason: String, token: Int) {
+    DispatchQueue.main.async {
+      guard self.runToken == token else { return }
+      if self.waitingApprovalNow {
+        self.scheduleReconnect(delay: 1.0, token: token)
+        return
+      }
+      guard self.started else { return }
+      // камера работала — это разрыв живой сессии
+      self.stopVoice()
+      self.started = false
+      self.stopTimer()
+      self.pipeline.stop()
+      if self.reconnectAttempts < self.maxReconnects {
+        self.reconnectAttempts += 1
+        self.errorText =
+          "шлюз закрылся (\(reason)); переподключение \(self.reconnectAttempts)/\(self.maxReconnects)"
+        self.scheduleReconnect(delay: 2.0, token: token)
+      } else {
+        self.gateway = nil
+        self.setPhase(.failed("шлюз недоступен: \(reason)"))
+      }
+    }
+  }
+
+  private var waitingApprovalNow: Bool {
+    if case .waitingApproval = gwPhase { return true }
+    return false
+  }
+
+  private func scheduleReconnect(delay: TimeInterval, token: Int) {
+    guard let url = URL(string: gatewayUrlField), !passwordField.isEmpty else {
+      setPhase(.failed("нет адреса или пароля для переподключения"))
+      return
+    }
+    // выигрывает последняя просьба: approved-событие и серверное закрытие ждущего
+    // сокета могут races-ом запланировать два входа — двойной сокет не нужен
+    reconnectSeq += 1
+    let seq = reconnectSeq
+    setPhase(.connecting)
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+      guard let self, self.runToken == token, seq == self.reconnectSeq, !self.started else { return }
+      self.openEverything(gatewayURL: url, token: token)
+    }
+  }
+
+  // MARK: - Голос
+
+  private func startVoice(token: Int) {
+    BVAudioEngine.requestMicPermission { [weak self] granted in
+      DispatchQueue.main.async {
+        guard let self, self.runToken == token, granted else {
+          if let self, !granted {
+            self.errorText = self.errorText ?? "нет доступа к микрофону (Настройки → Очки проба → Микрофон)"
+          }
+          return
+        }
+        self.beginAudio()
+      }
+    }
+  }
+
+  private func beginAudio() {
+    guard let lk = link else { return }
+    let engine = BVAudioEngine()
+    engine.onMicChunk = { [weak self] base64 in
+      guard let self, let link = self.link, link.isActive else { return }
+      Task { try? await link.sendAudioChunk(base64: base64) }
+    }
+    engine.onLevel = { [weak self] level in
+      DispatchQueue.main.async { self?.micLevel = Double(level) }
+    }
+    lk.onAudio = { [weak self] base64 in
+      self?.audio?.playChunk(base64: base64)
+    }
+    lk.onInterrupted = { [weak self] in
+      self?.audio?.stopPlayback()
+    }
+    lk.onTranscript = { [weak self] fromUser, text in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        let line = (fromUser ? "Вы: " : "Бро: ") + text
+        self.transcripts.append(line)
+        if self.transcripts.count > 4 { self.transcripts.removeFirst(self.transcripts.count - 4) }
+      }
+    }
+    do {
+      try engine.start()
+      audio = engine
+      voiceOn = true
+    } catch {
+      errorText = "микрофон: \(error.localizedDescription)"
+    }
+  }
+
+  private func stopVoice() {
+    audio?.stop()
+    audio = nil
+    link?.onAudio = nil
+    voiceOn = false
+    broSpeaking = false
+    micLevel = 0
+  }
+
+  /// Кнопка «Микрофон: вкл/выкл» на живой сессии.
+  func toggleMic() {
+    if voiceOn {
+      audio?.stop()
+      audio = nil
+      voiceOn = false
+      micLevel = 0
+    } else {
+      beginAudio()
+    }
+  }
+
+  // MARK: - Таймер кадров
 
   private func startTimer() {
     stopTimer()
@@ -186,11 +438,19 @@ final class BroVisionBridge: ObservableObject, @unchecked Sendable {
   /// Перенос готового кадра в голосовую сессию: кадр + маркер рядом (frame_id связки).
   private func pump() {
     guard started, let link, link.isActive else { return }
+    // индикатор «Бро говорит» — по фактическому плееру
+    let speaking = audio?.isPlaying ?? false
+    if speaking != broSpeaking { broSpeaking = speaking }
     let now = nowMs()
     guard let frame = pipeline.nextSendable(nowMs: now) else { return }
-    guard let jpeg = frameData[frame.frameId] else { return }  // данных нет — кадр не отправляем
-    frameOrder.removeAll { $0 == frame.frameId }
-    frameData[frame.frameId] = nil
+    let jpeg: Data? = bgq.sync {
+      guard let data = frameData[frame.frameId] else { return nil }
+      frameOrder.removeAll { $0 == frame.frameId }
+      frameData[frame.frameId] = nil
+      return data
+    }
+    // данных нет — кадр всё равно считается отправленным конвейером; не крашимся
+    guard let jpeg else { return }
     let marker = BVMarker.frameLine(frame, nowMs: now)
     let lk = link
     Task { [weak self] in
@@ -199,9 +459,9 @@ final class BroVisionBridge: ObservableObject, @unchecked Sendable {
         try await lk.sendText(marker)
         DispatchQueue.main.async { self?.lastFrameLine = marker }
       } catch {
-        // отказ отправки — явная ошибка сессии, без подмены (стенд №9)
+        // отказ отправки — явная ошибка сессии, без подмены
         self?.pipeline.setError("отправка кадра не прошла: \(error.localizedDescription)")
-        self?.refreshUI()
+        DispatchQueue.main.async { self?.refreshUI() }
       }
     }
     refreshUI()
@@ -218,13 +478,18 @@ final class BroVisionBridge: ObservableObject, @unchecked Sendable {
   }
 
   func stopSession() {
+    runToken += 1   // гасит все отложенные продолжения и переподключения
+    reconnectSeq += 1
+    reconnectAttempts = 0
     stopTimer()
+    stopVoice()
     pipeline.stop()
     let lk = link
     let gw = gateway
     link = nil
     gateway = nil
     started = false
+    gwPhase = .off
     Task {
       await lk?.finish()
       gw?.close()
@@ -232,7 +497,7 @@ final class BroVisionBridge: ObservableObject, @unchecked Sendable {
     refreshUI()
   }
 
-  // MARK: - Вопрос по текущему кадру
+  // MARK: - Вопрос по текущему кадру (текстом — отладочный путь)
 
   func ask(_ question: String) {
     guard !asking, let lk = link, lk.isActive, !question.isEmpty else { return }
@@ -277,6 +542,12 @@ struct BroVisionPanelView: View {
   @State private var expanded = false
   @State private var question = ""
 
+  private var busy: Bool {
+    if case .connecting = bridge.gwPhase { return true }
+    if case .waitingApproval = bridge.gwPhase { return true }
+    return false
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       Button {
@@ -294,6 +565,16 @@ struct BroVisionPanelView: View {
 
       if expanded {
         VStack(alignment: .leading, spacing: 6) {
+          // Состояние шлюза — отдельно от камеры и голоса
+          HStack(spacing: 6) {
+            Image(systemName: gwIcon)
+              .foregroundStyle(gwColor)
+            Text(bridge.gwPhase.line)
+              .font(.caption2)
+              .lineLimit(2)
+          }
+
+          // Камера
           Text(bridge.stateLine)
             .font(.caption2.monospaced())
             .foregroundStyle(.secondary)
@@ -303,7 +584,7 @@ struct BroVisionPanelView: View {
             Text("⚠ \(err)").font(.caption2).foregroundStyle(.red).lineLimit(3)
           }
 
-          if !bridge.started {
+          if !bridge.started && !busy {
             TextField("Шлюз (wss://…)", text: $bridge.gatewayUrlField)
               .textFieldStyle(.roundedBorder).font(.caption2).autocorrectionDisabled()
             SecureField("Пароль шлюза (в файл не пишется)", text: $bridge.passwordField)
@@ -313,16 +594,18 @@ struct BroVisionPanelView: View {
           }
 
           HStack(spacing: 8) {
-            if !bridge.started {
-              Button("Старт") { bridge.startSession() }
-                .buttonStyle(.borderedProminent).controlSize(.mini)
-            } else {
+            if bridge.started {
               Button(bridge.pipelinePaused ? "Продолжить" : "Пауза") {
                 if bridge.pipelinePaused { bridge.resumeSession() } else { bridge.pauseSession() }
               }
               .buttonStyle(.bordered).controlSize(.mini)
+            }
+            if bridge.started || busy {
               Button("Стоп") { bridge.stopSession() }
                 .buttonStyle(.bordered).controlSize(.mini).tint(.red)
+            } else {
+              Button("Старт") { bridge.startSession() }
+                .buttonStyle(.borderedProminent).controlSize(.mini)
             }
           }
 
@@ -332,8 +615,42 @@ struct BroVisionPanelView: View {
             .lineLimit(2)
 
           if bridge.started {
+            // Голос: микрофон, уровень, кто говорит
+            HStack(spacing: 8) {
+              Button {
+                bridge.toggleMic()
+              } label: {
+                Label(
+                  bridge.voiceOn ? "Микрофон выкл" : "Микрофон вкл",
+                  systemImage: bridge.voiceOn ? "mic.fill" : "mic.slash"
+                )
+              }
+              .buttonStyle(.bordered).controlSize(.mini)
+              if bridge.voiceOn {
+                ProgressView(value: bridge.micLevel)
+                  .frame(maxWidth: 80)
+                if bridge.broSpeaking {
+                  Label("Бро говорит", systemImage: "speaker.wave.2.fill")
+                    .font(.caption2).foregroundStyle(.orange)
+                } else {
+                  Text("слушаю").font(.caption2).foregroundStyle(.secondary)
+                }
+              }
+            }
+
+            // Транскрипты — что реально слышит и говорит модель
+            if !bridge.transcripts.isEmpty {
+              VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(bridge.transcripts.suffix(3).enumerated()), id: \.offset) { _, line in
+                  Text(line).font(.caption2).lineLimit(2)
+                    .foregroundStyle(line.hasPrefix("Вы:") ? .secondary : .primary)
+                }
+              }
+            }
+
+            // Текстовый вопрос — отладочный путь поверх голоса
             HStack {
-              TextField("Вопрос по кадру", text: $question)
+              TextField("Вопрос по кадру (текстом)", text: $question)
                 .textFieldStyle(.roundedBorder).font(.caption2)
                 .onSubmit { bridge.ask(question); question = "" }
               Button(bridge.asking ? "…" : "Спросить") {
@@ -348,14 +665,34 @@ struct BroVisionPanelView: View {
             }
           }
 
-          Text("проба: кадры идут в отдельную сессию пробы, не в разговор Бро")
+          Text("проба: кадры, микрофон и ответы идут в одну сессию пробы (bro-ochki-…), разговор Бро владельца не затрагивается")
             .font(.caption2).foregroundStyle(.tertiary)
         }
         .padding(10)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .frame(maxWidth: 300)
+        .frame(maxWidth: 320)
       }
     }
     .padding(10)
+  }
+
+  private var gwIcon: String {
+    switch bridge.gwPhase {
+    case .off: return "antenna.radiowaves.left.and.right.slash"
+    case .connecting: return "antenna.radiowaves.left.and.right"
+    case .waitingApproval: return "hourglass"
+    case .connected: return "checkmark.circle.fill"
+    case .failed: return "exclamationmark.triangle.fill"
+    }
+  }
+
+  private var gwColor: Color {
+    switch bridge.gwPhase {
+    case .off: return .secondary
+    case .connecting: return .blue
+    case .waitingApproval: return .orange
+    case .connected: return .green
+    case .failed: return .red
+    }
   }
 }

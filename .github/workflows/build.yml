@@ -70,6 +70,7 @@ jobs:
           plutil -p Payload/CameraAccess.app/Info.plist | grep -E "CFBundleIdentifier|CFBundleDisplayName|UIFileSharingEnabled|UIBackgroundModes|UISupportedExternalAccessoryProtocols|NSBonjourServices|NSLocalNetworkUsageDescription|NSBluetooth" || true
           plutil -p Payload/CameraAccess.app/Info.plist | grep -q "UISupportedExternalAccessoryProtocols" || { echo "ОШИБКА: Classic-ключи не попали в сборку"; exit 1; }
           plutil -p Payload/CameraAccess.app/Info.plist | grep -q "com.meta.ar.wearable" || { echo "ОШИБКА: протокол com.meta.ar.wearable отсутствует"; exit 1; }
+          plutil -p Payload/CameraAccess.app/Info.plist | grep -q "NSMicrophoneUsageDescription" || { echo "ОШИБКА: ключ микрофона для голосового Бро не попал в сборку"; exit 1; }
           if plutil -p Payload/CameraAccess.app/Info.plist | grep -q "NSBonjourServices"; then echo "ОШИБКА: Wi-Fi-ключи Bonjour не убраны"; exit 1; fi
           if plutil -p Payload/CameraAccess.app/Info.plist | grep -q "NSLocalNetworkUsageDescription"; then echo "ОШИБКА: Wi-Fi-ключ LocalNetwork не убран"; exit 1; fi
           echo "OK: сборка в конфигурации Bluetooth Classic"
