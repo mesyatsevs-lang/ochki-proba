@@ -147,11 +147,13 @@ assert "NSBluetoothAlwaysUsageDescription" in info, "нет NSBluetoothAlwaysUsa
 ats = info.get("NSAppTransportSecurity", {})
 ats["NSAllowsLocalNetworking"] = True
 info["NSAppTransportSecurity"] = ats
-# live-online (13.12): микрофон для голосового Бро; без ключа система даёт отказ доступу
-assert "NSMicrophoneUsageDescription" not in info, "описание микрофона уже есть — пример изменился?"
-info["NSMicrophoneUsageDescription"] = (
-    "Голосовой Бро: микрофон нужен, чтобы говорить с ассистентом и получать ответы вслух."
-)
+# live-online (13.12): микрофон для голосового Бро. В примере Meta ключ уже есть —
+# оставляем его описание; добавляем только если образец вдруг придёт без ключа
+# (CI-шаг «Проверка IPA» отдельно проверяет наличие ключа в готовой сборке).
+if "NSMicrophoneUsageDescription" not in info:
+    info["NSMicrophoneUsageDescription"] = (
+        "Голосовой Бро: микрофон нужен, чтобы говорить с ассистентом и получать ответы вслух."
+    )
 plist_path.write_bytes(plistlib.dumps(info))
 
 print("патчи применены:", vm_path, plist_path, main_view)

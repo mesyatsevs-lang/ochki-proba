@@ -36,9 +36,10 @@ final class PipelineTests: XCTestCase {
 
   func test2aStaleFrameRejectedAtIngest() {
     let p = bvPipeline()
-    let gen = p.start(nowMs: 1_000)
-    let old = bvPacket(session: "s1", frameId: "old", generation: gen, tCapture: 1_000 - 20_000, tReceive: 1_000)
-    XCTAssertEqual(p.ingest(packet: old, nowMs: 1_000), .droppedStale)
+    // база 30 с, чтобы «кадр 20 с назад» не уходил в минус (UInt64 не бывает отрицательным)
+    let gen = p.start(nowMs: 30_000)
+    let old = bvPacket(session: "s1", frameId: "old", generation: gen, tCapture: 10_000, tReceive: 30_000)
+    XCTAssertEqual(p.ingest(packet: old, nowMs: 30_000), .droppedStale)
     XCTAssertEqual(p.queuedCount, 0)
     XCTAssertEqual(p.stats.dropped, 1)
   }

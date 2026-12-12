@@ -40,7 +40,8 @@ jobs:
           swift --version
 
       - name: Юнит-тесты BroVisionCore (стенды задания v2 — без сети и модели)
-        run: swift test --package-path brovision 2>&1 | tee brovision-test.log | tail -5
+        # pipefail обязателен: без него tail глотает отказ swift test и шаг зелёный впустую
+        run: set -o pipefail && swift test --package-path brovision 2>&1 | tee brovision-test.log | tail -5
         if: github.ref_name == 'live-online'
 
       - name: Патчи
