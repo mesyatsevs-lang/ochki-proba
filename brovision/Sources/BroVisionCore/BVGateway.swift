@@ -56,7 +56,14 @@ public final class BVGatewayClient: @unchecked Sendable {
   private var task: URLSessionWebSocketTask?
   private let q = DispatchQueue(label: "brovision.gateway")
   private var nextId = 1
-  private var pending: [String: CheckedContinuation<JSON, Error>] = [:]
+
+  /// Ответ шлюза в Sendable-обёртке: payload — это Any, а resume(returning:)
+  /// в Swift 6 передаёт значение через границу изоляции (sending) и для
+  /// параметра region-isolation расходимость не доказывает — CI-сборка 5
+  /// поймала именно это («sending 'value' risks causing data races»).
+  private struct JSONBox: @unchecked Sendable { let value: JSON }
+
+  private var pending: [String: CheckedContinuation<JSONBox, Error>] = [:]
   private var challengeCont: CheckedContinuation<[String: Any], Error>?
   private var bufferedChallenge: [String: Any]?
   private var closedByUs = false
@@ -154,7 +161,7 @@ public final class BVGatewayClient: @unchecked Sendable {
       throw BVGatewayError.notConnected
     }
 
-    return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<JSON, Error>) in
+    let box: JSONBox = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<JSONBox, Error>) in
       let registered = q.sync { () -> Bool in
         guard !closedByUs else { return false }
         pending[id] = cont
@@ -176,15 +183,16 @@ public final class BVGatewayClient: @unchecked Sendable {
         )
       }
     }
+    return box.value
   }
 
-  private func resolve(id: String, with result: Result<JSON, Error>) {
-    let cont: CheckedContinuation<JSON, Error>? = q.sync {
+  private func resolve(id: String, with result: Result<JSONBox, Error>) {
+    let cont: CheckedContinuation<JSONBox, Error>? = q.sync {
       defer { pending[id] = nil }
       return pending[id]
     }
     switch result {
-    case .success(let value): cont?.resume(returning: value)
+    case .success(let box): cont?.resume(returning: box)
     case .failure(let error): cont?.resume(throwing: error)
     }
   }
@@ -234,7 +242,7 @@ public final class BVGatewayClient: @unchecked Sendable {
       onEvent?(name, payload)
     case .response(let id, let ok, let payload, let code, let message):
       if ok {
-        resolve(id: id, with: .success(payload))
+        resolve(id: id, with: .success(JSONBox(value: payload)))
       } else {
         resolve(
           id: id,
