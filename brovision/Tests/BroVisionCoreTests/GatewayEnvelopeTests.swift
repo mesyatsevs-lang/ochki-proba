@@ -46,7 +46,8 @@ final class GatewayEnvelopeTests: XCTestCase {
   }
 
   func testParseChallengeWithoutNonceIsEmptyAndTsZero() {
-    let json = #"{"type":"event","event":"connect.challenge","payload":{"ts":1}}"#
+    // payload без nonce и без ts: оба поля честно пустые/нулевые, не выдумываются
+    let json = #"{"type":"event","event":"connect.challenge"}"#
     guard case let .challenge(nonce, ts) = BVWire.parse(Data(json.utf8)) else {
       return XCTFail("ожидался challenge")
     }

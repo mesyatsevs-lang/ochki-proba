@@ -27,7 +27,8 @@ final class MarkerAndStateTests: XCTestCase {
     XCTAssertTrue(line.contains("очки"), "источник: \(line)")
     XCTAssertTrue(line.contains("f-42"), "id кадра: \(line)")
     XCTAssertTrue(line.contains("s1"), "сессия: \(line)")
-    XCTAssertTrue(line.contains("0,4 с") || line.contains("0.4 с") || line.contains("400"), "возраст: \(line)")
+    // возраст кадра — от съёмки (now − t_capture): 5 400 − 4 000 = 1 400 мс = «1.4 с»
+    XCTAssertTrue(line.contains("1.4 с") || line.contains("1,4 с"), "возраст: \(line)")
 
     // телефон честно называется телефоном
     let phone = bvPacket(session: "s1", frameId: "f-43", generation: 1, tCapture: 4_000, tReceive: 5_000, source: .iphone)

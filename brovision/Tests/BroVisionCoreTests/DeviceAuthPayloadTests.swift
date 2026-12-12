@@ -63,8 +63,8 @@ final class DeviceAuthPayloadTests: XCTestCase {
     XCTAssertEqual(BVDeviceAuthPayload.base64URL(Data()), "")
     // 0xFF → base64 "/w=" → base64url "_w" (без «=», «/» → «_»)
     XCTAssertEqual(BVDeviceAuthPayload.base64URL(Data([0xFF])), "_w")
-    // 0xFB 0xFF → "+/w=" → "-_w" («+» → «-»)
-    XCTAssertEqual(BVDeviceAuthPayload.base64URL(Data([0xFB, 0xFF])), "-_w")
+    // 0xFB 0xFF → 111110 111111 111100 → "+/8=" → "-_8" («+» → «-», «/» → «_»)
+    XCTAssertEqual(BVDeviceAuthPayload.base64URL(Data([0xFB, 0xFF])), "-_8")
     XCTAssertEqual(BVDeviceAuthPayload.base64URL(Data([0x00])), "AA")
   }
 

@@ -96,6 +96,9 @@ public final class BVFramePipeline: @unchecked Sendable {
       paused = false
       queue.removeAll()
       seenFrameIds.removeAll()
+      // прошлый кадр не переживает границу сессии: иначе state() нового старта
+      // говорит freshFrame по метаданным кадра прошлого поколения (стенд №9)
+      lastAccepted = nil
       tStartMs = nowMs
       stats = Stats()
       return generation

@@ -41,7 +41,8 @@ jobs:
 
       - name: Юнит-тесты BroVisionCore (стенды задания v2 — без сети и модели)
         # pipefail обязателен: без него tail глотает отказ swift test и шаг зелёный впустую
-        run: set -o pipefail && swift test --package-path brovision 2>&1 | tee brovision-test.log | tail -5
+        # tail -40: при отказе в логе шага видны сами XCTAssert-сообщения, не только итог
+        run: set -o pipefail && swift test --package-path brovision 2>&1 | tee brovision-test.log | tail -40
         if: github.ref_name == 'live-online'
 
       - name: Патчи
@@ -111,7 +112,7 @@ jobs:
           if [ -f brovision-test.log ]; then
             echo >> ci/last-build.log
             echo "--- юнит-тесты BroVisionCore:" >> ci/last-build.log
-            grep -E "Test Suite|Executed|passed|failed" brovision-test.log | tail -20 >> ci/last-build.log
+            grep -E "Test Suite|Test Case|Executed|passed|failed|error:" brovision-test.log | tail -60 >> ci/last-build.log
           fi
           git config user.name "ochki-ci"
           git config user.email "ci@users.noreply.github.com"
