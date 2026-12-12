@@ -1,0 +1,360 @@
+
+// ==== BroVision · live-online (12.12.2026) ==================================
+// Адаптер ядра BroVisionCore (дописан выше) к приложению пробы:
+//   кадры CameraViewModel → downscale ≤768 + JPEG 0.5 → конвейер BVFramePipeline
+//   → панель: Start/Pause/Stop, состояние, маркер кадра, вопрос-ответ.
+// Честность по заданию v2: пароль шлюза живёт только в памяти (SecureField,
+// в файл не пишется); по умолчанию ничего не захватывается и не отправляется —
+// до нажатия «Старт» конвейер выключен; кадры идут в ОТДЕЛЬНУЮ сессию пробы
+// (talk.client.create с ключом bro-ochki-*), не в разговор Бро владельца.
+// ============================================================================
+
+import SwiftUI
+import UIKit
+import CoreMedia
+import CoreVideo
+import CoreImage
+
+final class BroVisionBridge: ObservableObject {
+
+  static let shared = BroVisionBridge()
+
+  // MARK: - Публикация для панели
+
+  @Published var started = false
+  @Published var stateLine = BVCameraLinkState.off.markerLine
+  @Published var lastFrameLine = "кадров ещё не было"
+  @Published var answerText = ""
+  @Published var errorText: String?
+  @Published var asking = false
+
+  // Поля панели (адрес и сессия сохраняются, пароль — никогда)
+  @Published var gatewayUrlField = "wss://openclaw-sergey-vps.tail092269.ts.net"
+  @Published var sessionKeyField: String
+  @Published var passwordField = ""
+
+  // MARK: - Внутреннее
+
+  private let bgq = DispatchQueue(label: "brovision.bridge", qos: .userInitiated)
+  private let ciContext = CIContext()
+  private var pipeline = BVFramePipeline()
+  private var gateway: BVGatewayClient?
+  private var link: BVLiveLink?
+  private var timer: Timer?
+  private var lastDecodeMs: UInt64 = 0
+
+  // jpeg отправляемых кадров — рядом с очередью конвейера, не больше 4
+  private var frameOrder: [String] = []
+  private var frameData: [String: Data] = [:]
+
+  private struct Config: Codable {
+    var gatewayUrl: String
+    var sessionKey: String
+  }
+
+  private init() {
+    let stamp = Int(Date().timeIntervalSince1970)
+    sessionKeyField = "bro-ochki-\(stamp)"
+    loadConfig()
+  }
+
+  private func configURL() -> URL? {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("bro-config.json")
+  }
+
+  private func loadConfig() {
+    guard let url = configURL(), let data = try? Data(contentsOf: url),
+      let cfg = try? JSONDecoder().decode(Config.self, from: data)
+    else { return }
+    if !cfg.gatewayUrl.isEmpty { gatewayUrlField = cfg.gatewayUrl }
+    if !cfg.sessionKey.isEmpty { sessionKeyField = cfg.sessionKey }
+  }
+
+  private func saveConfig() {
+    guard let url = configURL() else { return }
+    let cfg = Config(gatewayUrl: gatewayUrlField, sessionKey: sessionKeyField)
+    if let data = try? JSONEncoder().encode(cfg) {
+      try? data.write(to: url, options: .atomic)
+    }
+  }
+
+  private func nowMs() -> UInt64 {
+    UInt64(Date().timeIntervalSince1970 * 1000)
+  }
+
+  /// Для панели: пауза конвейера без доступа к внутренностям.
+  var pipelinePaused: Bool { pipeline.isPaused }
+
+  // MARK: - Приём кадра из камеры примера (вызов дописан в videoFramePublisher.listen)
+
+  func capture(sampleBuffer: CMSampleBuffer) {
+    // по умолчанию выключено: пока нет Старт — кадры даже не декодируются
+    guard pipeline.isRunning, !pipeline.isPaused, link != nil else { return }
+    let now = nowMs()
+    bgq.async { [weak self] in
+      guard let self else { return }
+      // прореживание декодирования: не чаще раза в 400 мс, очередь делает остальное
+      if now - self.lastDecodeMs < 400 { return }
+      self.lastDecodeMs = now
+      guard let jpeg = self.decodeJPEG(sampleBuffer, maxSide: 768) else { return }
+      let frameId = "f-\(now)-\(Int.random(in: 100...999))"
+      let outcome = self.pipeline.ingest(
+        jpeg: jpeg, source: .glasses, sessionId: self.sessionKeyField,
+        frameId: frameId, tCaptureMs: now, nowMs: self.nowMs())
+      if outcome == .queued || outcome == .displacedOld {
+        self.frameOrder.append(frameId)
+        self.frameData[frameId] = jpeg
+        while self.frameOrder.count > 4 {
+          let old = self.frameOrder.removeFirst()
+          self.frameData[old] = nil
+        }
+      }
+      self.refreshUI()
+    }
+  }
+
+  private func decodeJPEG(_ sb: CMSampleBuffer, maxSide: CGFloat) -> Data? {
+    guard let pb = CMSampleBufferGetImageBuffer(sb) else { return nil }
+    let ci = CIImage(cvPixelBuffer: pb)
+    let side = max(ci.extent.width, ci.extent.height)
+    let scale = side > maxSide ? maxSide / side : 1
+    let scaled = scale < 1 ? ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) : ci
+    guard let cg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
+    return UIImage(cgImage: cg).jpegData(compressionQuality: 0.5)
+  }
+
+  // MARK: - Сессия
+
+  func startSession() {
+    guard !started else { return }
+    errorText = nil
+    answerText = ""
+    saveConfig()
+    guard let url = URL(string: gatewayUrlField), !passwordField.isEmpty else {
+      errorText = "нужны адрес шлюза и пароль"
+      return
+    }
+    let gw = BVGatewayClient(config: BVGatewayConfig(url: url, password: passwordField))
+    let lk = BVLiveLink(gateway: gw, sessionKey: sessionKeyField)
+    gw.onClose = { [weak self] code, reason in
+      // потеря шлюза: очередь чистится, сессия не считается ошибкой (стенд №7)
+      self?.pipeline.clearQueue(reason: "шлюз закрыт (\(code))")
+      self?.refreshUI()
+    }
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        _ = try await gw.connect(timeoutMs: 10_000)
+        let model = try await lk.start(setupTimeoutMs: 12_000)
+        var cfg = BVFramePipeline.Config()
+        cfg.sessionId = self.sessionKeyField
+        self.pipeline.updateConfig(cfg)
+        _ = self.pipeline.start(nowMs: self.nowMs())
+        self.gateway = gw
+        self.link = lk
+        DispatchQueue.main.async {
+          self.started = true
+          self.errorText = nil
+          self.stateLine = "сессия открыта\(model.map { " · \($0)" } ?? "")"
+          self.startTimer()
+        }
+      } catch {
+        await lk.finish()
+        gw.close()
+        DispatchQueue.main.async {
+          self.errorText = "не открылось: \(error.localizedDescription)"
+          self.started = false
+        }
+      }
+    }
+  }
+
+  private func startTimer() {
+    stopTimer()
+    timer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+      self?.pump()
+    }
+  }
+
+  private func stopTimer() {
+    timer?.invalidate()
+    timer = nil
+  }
+
+  /// Перенос готового кадра в голосовую сессию: кадр + маркер рядом (frame_id связки).
+  private func pump() {
+    guard started, let link, link.isActive else { return }
+    let now = nowMs()
+    guard let frame = pipeline.nextSendable(nowMs: now) else { return }
+    guard let jpeg = frameData[frame.frameId] else { return }  // данных нет — кадр не отправляем
+    frameOrder.removeAll { $0 == frame.frameId }
+    frameData[frame.frameId] = nil
+    let marker = BVMarker.frameLine(frame, nowMs: now)
+    let lk = link
+    Task { [weak self] in
+      do {
+        try await lk.sendFrame(jpeg: jpeg)
+        try await lk.sendText(marker)
+        DispatchQueue.main.async { self?.lastFrameLine = marker }
+      } catch {
+        // отказ отправки — явная ошибка сессии, без подмены (стенд №9)
+        self?.pipeline.setError("отправка кадра не прошла: \(error.localizedDescription)")
+        self?.refreshUI()
+      }
+    }
+    refreshUI()
+  }
+
+  func pauseSession() {
+    pipeline.pause()
+    refreshUI()
+  }
+
+  func resumeSession() {
+    pipeline.resume()
+    refreshUI()
+  }
+
+  func stopSession() {
+    stopTimer()
+    pipeline.stop()
+    let lk = link
+    let gw = gateway
+    link = nil
+    gateway = nil
+    started = false
+    Task {
+      await lk?.finish()
+      gw?.close()
+    }
+    refreshUI()
+  }
+
+  // MARK: - Вопрос по текущему кадру
+
+  func ask(_ question: String) {
+    guard !asking, let lk = link, lk.isActive, !question.isEmpty else { return }
+    asking = true
+    answerText = ""
+    // маркер в том же сообщении: ответ модели привязан к конкретному frame_id
+    let marker = lastFrameLine.hasPrefix("[кадр:") ? "\n\(lastFrameLine)" : ""
+    Task { [weak self] in
+      do {
+        let answer = try await lk.ask(question + marker, timeoutMs: 25_000)
+        DispatchQueue.main.async {
+          self?.answerText = answer
+          self?.asking = false
+        }
+      } catch {
+        DispatchQueue.main.async {
+          self?.answerText = "ошибка: \(error.localizedDescription)"
+          self?.asking = false
+        }
+      }
+    }
+  }
+
+  // MARK: - Индикация
+
+  private func refreshUI() {
+    let now = nowMs()
+    let state = pipeline.state(nowMs: now)
+    let st = pipeline.stats
+    let line = "\(state.markerLine) · очередь \(pipeline.queuedCount) · принято \(st.ingested) · отправлено \(st.sent)"
+    DispatchQueue.main.async {
+      self.stateLine = line
+    }
+  }
+}
+
+// MARK: - Панель поверх экрана камеры
+
+struct BroVisionPanelView: View {
+
+  @ObservedObject var bridge = BroVisionBridge.shared
+  @State private var expanded = false
+  @State private var question = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Button {
+        expanded.toggle()
+      } label: {
+        Label(
+          bridge.started ? "Бро-видение: работает" : "Бро-видение",
+          systemImage: bridge.started ? "eye.fill" : "eye"
+        )
+        .font(.caption.bold())
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+      }
+      .tint(bridge.started ? .green : .primary)
+
+      if expanded {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(bridge.stateLine)
+            .font(.caption2.monospaced())
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+
+          if let err = bridge.errorText {
+            Text("⚠ \(err)").font(.caption2).foregroundStyle(.red).lineLimit(3)
+          }
+
+          if !bridge.started {
+            TextField("Шлюз (wss://…)", text: $bridge.gatewayUrlField)
+              .textFieldStyle(.roundedBorder).font(.caption2).autocorrectionDisabled()
+            SecureField("Пароль шлюза (в файл не пишется)", text: $bridge.passwordField)
+              .textFieldStyle(.roundedBorder).font(.caption2)
+            TextField("Ключ сессии", text: $bridge.sessionKeyField)
+              .textFieldStyle(.roundedBorder).font(.caption2).autocorrectionDisabled()
+          }
+
+          HStack(spacing: 8) {
+            if !bridge.started {
+              Button("Старт") { bridge.startSession() }
+                .buttonStyle(.borderedProminent).controlSize(.mini)
+            } else {
+              Button(bridge.pipelinePaused ? "Продолжить" : "Пауза") {
+                if bridge.pipelinePaused { bridge.resumeSession() } else { bridge.pauseSession() }
+              }
+              .buttonStyle(.bordered).controlSize(.mini)
+              Button("Стоп") { bridge.stopSession() }
+                .buttonStyle(.bordered).controlSize(.mini).tint(.red)
+            }
+          }
+
+          Text(bridge.lastFrameLine)
+            .font(.caption2.monospaced())
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+
+          if bridge.started {
+            HStack {
+              TextField("Вопрос по кадру", text: $question)
+                .textFieldStyle(.roundedBorder).font(.caption2)
+                .onSubmit { bridge.ask(question); question = "" }
+              Button(bridge.asking ? "…" : "Спросить") {
+                bridge.ask(question)
+                question = ""
+              }
+              .buttonStyle(.bordered).controlSize(.mini)
+              .disabled(bridge.asking || question.isEmpty)
+            }
+            if !bridge.answerText.isEmpty {
+              Text(bridge.answerText).font(.caption2).lineLimit(6)
+            }
+          }
+
+          Text("проба: кадры идут в отдельную сессию пробы, не в разговор Бро")
+            .font(.caption2).foregroundStyle(.tertiary)
+        }
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .frame(maxWidth: 300)
+      }
+    }
+    .padding(10)
+  }
+}

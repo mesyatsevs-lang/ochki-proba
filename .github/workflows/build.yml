@@ -2,7 +2,7 @@ name: Сборка пробы
 
 on:
   push:
-    branches: [main, classic]
+    branches: [main, classic, live-online]
     paths-ignore:
       - 'ci/**'
       - 'README.md'
@@ -38,6 +38,10 @@ jobs:
           if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
           xcodebuild -version
           swift --version
+
+      - name: Юнит-тесты BroVisionCore (стенды задания v2 — без сети и модели)
+        run: swift test --package-path brovision 2>&1 | tee brovision-test.log | tail -5
+        if: github.ref_name == 'live-online'
 
       - name: Патчи
         run: python3 patches/apply.py meta/samples/CameraAccess
@@ -80,6 +84,8 @@ jobs:
             (external-accessory + com.meta.ar.wearable, Wi-Fi-ключи убраны) — обход Wi-Fi-join из issue #354.
             SDK 1.0.1 (пин bbae597; текущий main уже 1.1.0 под прошивку V130, а очки на 129.0.0.295.378).
             Подписать и поставить через Sideloadly поверх прежней установки, данные не удалять.
+            Ветка live-online: панель «Бро-видение» (конвейер кадров BroVisionCore, сессия talk.client.create
+            отдельная от разговора Бро; пароль шлюза только в памяти; по умолчанию выключено).
           files: |
             OchkiProba-unsigned.ipa
 
@@ -100,6 +106,11 @@ jobs:
               echo "build.log отсутствует (упало до сборки)"
             fi
           } > ci/last-build.log
+          if [ -f brovision-test.log ]; then
+            echo >> ci/last-build.log
+            echo "--- юнит-тесты BroVisionCore:" >> ci/last-build.log
+            grep -E "Test Suite|Executed|passed|failed" brovision-test.log | tail -20 >> ci/last-build.log
+          fi
           git config user.name "ochki-ci"
           git config user.email "ci@users.noreply.github.com"
           git add ci/last-build.log
