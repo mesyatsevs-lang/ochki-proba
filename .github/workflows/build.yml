@@ -41,9 +41,17 @@ jobs:
 
       - name: Юнит-тесты BroVisionCore (стенды задания v2 — без сети и модели)
         # pipefail обязателен: без него tail глотает отказ swift test и шаг зелёный впустую
-        # tail -40: при отказе в логе шага видны сами XCTAssert-сообщения, не только итог
-        run: set -o pipefail && swift test --package-path brovision 2>&1 | tee brovision-test.log | tail -40
+        # tail -80: при отказе в логе шага видны сами XCTAssert-сообщения, не только итог
+        run: set -o pipefail && swift test --package-path brovision 2>&1 | tee brovision-test.log | tail -80
         if: github.ref_name == 'live-online'
+
+      - name: Полный лог тестов — артефакт (при отказе)
+        if: failure() && github.ref_name == 'live-online'
+        uses: actions/upload-artifact@v4
+        with:
+          name: brovision-test-log
+          path: brovision-test.log
+          retention-days: 7
 
       - name: Патчи
         run: python3 patches/apply.py meta/samples/CameraAccess
@@ -112,7 +120,7 @@ jobs:
           if [ -f brovision-test.log ]; then
             echo >> ci/last-build.log
             echo "--- юнит-тесты BroVisionCore:" >> ci/last-build.log
-            grep -E "Test Suite|Test Case|Executed|passed|failed|error:" brovision-test.log | tail -60 >> ci/last-build.log
+            grep -E "Test Suite|Test Case|Executed|passed|failed|error:" brovision-test.log | tail -150 >> ci/last-build.log
           fi
           git config user.name "ochki-ci"
           git config user.email "ci@users.noreply.github.com"
