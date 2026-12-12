@@ -134,7 +134,7 @@ public final class BVLiveLink: @unchecked Sendable {
     try await task.send(.string(initialText))
 
     // ждём setupComplete — с тайм-аутом, снимающим continuation
-    if q.sync({ setupDone }) { return model }
+    if q.sync(execute: { setupDone }) { return model }
     try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
       let already = q.sync { () -> Bool in
         if setupDone { return true }
@@ -161,7 +161,7 @@ public final class BVLiveLink: @unchecked Sendable {
   // MARK: - Отправка
 
   private func googleTask() throws -> URLSessionWebSocketTask {
-    guard let task = q.sync({ google }), q.sync({ running && setupDone }) else {
+    guard let task = q.sync(execute: { google }), q.sync(execute: { running && setupDone }) else {
       throw BVLiveLinkError.notReady
     }
     return task

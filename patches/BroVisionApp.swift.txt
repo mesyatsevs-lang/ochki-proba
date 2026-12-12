@@ -15,7 +15,7 @@ import CoreMedia
 import CoreVideo
 import CoreImage
 
-final class BroVisionBridge: ObservableObject {
+final class BroVisionBridge: ObservableObject, @unchecked Sendable {
 
   static let shared = BroVisionBridge()
 
@@ -90,7 +90,8 @@ final class BroVisionBridge: ObservableObject {
 
   func capture(sampleBuffer: CMSampleBuffer) {
     // по умолчанию выключено: пока нет Старт — кадры даже не декодируются
-    guard pipeline.isRunning, !pipeline.isPaused, link != nil else { return }
+    // (pipeline.isRunning становится true только после открытия сессии)
+    guard pipeline.isRunning, !pipeline.isPaused else { return }
     let now = nowMs()
     bgq.async { [weak self] in
       guard let self else { return }
