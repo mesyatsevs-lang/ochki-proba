@@ -39,7 +39,7 @@ public enum BVJPEGValidator {
     guard CGImageSourceGetCount(src) == 1 else { return nil }
     // обрезанный JPEG может отдать размеры (SOF-маркер лежит в первых байтах) —
     // без проверки полноты «битое изображение ≠ успех» не держится (стенд №6)
-    guard CGImageSourceGetStatus(src) == kCGImageStatusComplete else { return nil }
+    guard CGImageSourceGetStatus(src) == .statusComplete else { return nil }
     guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else {
       return nil
     }
