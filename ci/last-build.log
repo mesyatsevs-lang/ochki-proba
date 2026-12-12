@@ -1,28 +1,69 @@
-run 11 status=failure 2026-12-12T22:32:34Z
+run 12 status=failure 2026-12-12T22:43:15Z
 
 build.log отсутствует (упало до сборки)
 
 --- юнит-тесты BroVisionCore:
+Test Suite 'All tests' started at 2026-12-12 22:43:13.677.
+Test Suite 'BroVisionCorePackageTests.xctest' started at 2026-12-12 22:43:13.685.
+Test Suite 'DeviceAuthPayloadTests' started at 2026-12-12 22:43:13.685.
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testBase64URLNoPaddingAndURLAlphabet]' started.
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testBase64URLNoPaddingAndURLAlphabet]' passed (0.003 seconds).
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testDeviceIdSha256GoldenVectors]' started.
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testDeviceIdSha256GoldenVectors]' passed (0.001 seconds).
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testMaterialCarriesIdAndPublicKey]' started.
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testMaterialCarriesIdAndPublicKey]' passed (0.001 seconds).
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testNormalizeMetadataTrimsAndLowercasesASCII]' started.
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testNormalizeMetadataTrimsAndLowercasesASCII]' passed (0.000 seconds).
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testSignIsValidEd25519OverExactPayload]' started.
+/Users/runner/work/ochki-proba/ochki-proba/brovision/Tests/BroVisionCoreTests/DeviceAuthPayloadTests.swift:113: error: -[BroVisionCoreTests.DeviceAuthPayloadTests testSignIsValidEd25519OverExactPayload] : XCTAssertEqual failed: ("EnYFE8zMzaiTq2LpPvhCHWM5N8CEhNTIINz1qP_vbFuqZUpeJex_aIS6WwbYlwVlRYai-opY_YRP5BQAbTUaDg") is not equal to ("qTV62Di5Eiecyv63VjjnAMe8Cs19h_GOkeyb0cbr6pD3jt5AcrCopyl7K1Ipkyl9Qn2iF6MRrzTE8IvNnQQFCg")
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testSignIsValidEd25519OverExactPayload]' failed (0.273 seconds).
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testV3PayloadExactString]' started.
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testV3PayloadExactString]' passed (0.000 seconds).
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testV3PayloadWithTokenAndMultipleScopes]' started.
+Test Case '-[BroVisionCoreTests.DeviceAuthPayloadTests testV3PayloadWithTokenAndMultipleScopes]' passed (0.000 seconds).
+Test Suite 'DeviceAuthPayloadTests' failed at 2026-12-12 22:43:13.964.
+	 Executed 7 tests, with 1 failure (0 unexpected) in 0.278 (0.280) seconds
+Test Suite 'GatewayEnvelopeTests' started at 2026-12-12 22:43:13.964.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testConnectParamsShape]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testConnectParamsShape]' passed (0.001 seconds).
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testEncodeRequestRejectsEmptyIdOrMethod]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testEncodeRequestRejectsEmptyIdOrMethod]' passed (0.000 seconds).
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testEncodeRequestRoundTrip]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testEncodeRequestRoundTrip]' passed (0.000 seconds).
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testEncodeRequestWithoutParamsOmitsField]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testEncodeRequestWithoutParamsOmitsField]' passed (0.001 seconds).
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseChallengeCarriesServerTs]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseChallengeCarriesServerTs]' passed (0.000 seconds).
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseChallengeRejectsStringTs]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseChallengeRejectsStringTs]' passed (0.000 seconds).
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseChallengeWithoutNonceIsEmptyAndTsZero]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseChallengeWithoutNonceIsEmptyAndTsZero]' passed (0.000 seconds).
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseErrorResponse]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseErrorResponse]' passed (0.001 seconds).
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseGarbageAndTypeless]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseGarbageAndTypeless]' passed (0.000 seconds).
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseHelloOkResponse]' started.
+Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseHelloOkResponse]' passed (0.000 seconds).
 Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseOtherEventWithSeq]' started.
 Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParseOtherEventWithSeq]' passed (0.000 seconds).
 Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParsePairingRequiredKeepsRequestInDetails]' started.
 Test Case '-[BroVisionCoreTests.GatewayEnvelopeTests testParsePairingRequiredKeepsRequestInDetails]' passed (0.000 seconds).
-Test Suite 'GatewayEnvelopeTests' passed at 2026-12-12 22:32:34.254.
-	 Executed 12 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
-Test Suite 'JPEGValidatorTests' started at 2026-12-12 22:32:34.254.
+Test Suite 'GatewayEnvelopeTests' passed at 2026-12-12 22:43:13.970.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.004 (0.006) seconds
+Test Suite 'JPEGValidatorTests' started at 2026-12-12 22:43:13.970.
 Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6aValidJPEGPassesWithDimensions]' started.
-Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6aValidJPEGPassesWithDimensions]' passed (0.018 seconds).
+Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6aValidJPEGPassesWithDimensions]' passed (0.013 seconds).
 Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6bGarbageIsNotSuccess]' started.
 Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6bGarbageIsNotSuccess]' passed (0.000 seconds).
 Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6cTruncatedJPEGRejected]' started.
-Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6cTruncatedJPEGRejected]' passed (0.003 seconds).
+Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6cTruncatedJPEGRejected]' passed (0.002 seconds).
 Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6dFakeHeaderRejected]' started.
 Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6dFakeHeaderRejected]' passed (0.000 seconds).
 Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6eCorruptFrameNeverBecomesFreshInPipeline]' started.
 Test Case '-[BroVisionCoreTests.JPEGValidatorTests test6eCorruptFrameNeverBecomesFreshInPipeline]' passed (0.000 seconds).
-Test Suite 'JPEGValidatorTests' passed at 2026-12-12 22:32:34.276.
-	 Executed 5 tests, with 0 failures (0 unexpected) in 0.021 (0.022) seconds
-Test Suite 'MarkerAndStateTests' started at 2026-12-12 22:32:34.276.
+Test Suite 'JPEGValidatorTests' passed at 2026-12-12 22:43:13.987.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.016 (0.017) seconds
+Test Suite 'MarkerAndStateTests' started at 2026-12-12 22:43:13.987.
 Test Case '-[BroVisionCoreTests.MarkerAndStateTests testFrameMarkerCarriesIdSourceSessionAge]' started.
 Test Case '-[BroVisionCoreTests.MarkerAndStateTests testFrameMarkerCarriesIdSourceSessionAge]' passed (0.000 seconds).
 Test Case '-[BroVisionCoreTests.MarkerAndStateTests testNoImageNoVisionClaim]' started.
@@ -33,9 +74,9 @@ Test Case '-[BroVisionCoreTests.MarkerAndStateTests testSourceNamesFixed]' start
 Test Case '-[BroVisionCoreTests.MarkerAndStateTests testSourceNamesFixed]' passed (0.000 seconds).
 Test Case '-[BroVisionCoreTests.MarkerAndStateTests testStatePathFreshToStaleToNoFrames]' started.
 Test Case '-[BroVisionCoreTests.MarkerAndStateTests testStatePathFreshToStaleToNoFrames]' passed (0.000 seconds).
-Test Suite 'MarkerAndStateTests' passed at 2026-12-12 22:32:34.278.
+Test Suite 'MarkerAndStateTests' passed at 2026-12-12 22:43:13.989.
 	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
-Test Suite 'PipelineTests' started at 2026-12-12 22:32:34.278.
+Test Suite 'PipelineTests' started at 2026-12-12 22:43:13.989.
 Test Case '-[BroVisionCoreTests.PipelineTests test10RestartNoParallelStreamsAndSyntheticPolicy]' started.
 Test Case '-[BroVisionCoreTests.PipelineTests test10RestartNoParallelStreamsAndSyntheticPolicy]' passed (0.002 seconds).
 Test Case '-[BroVisionCoreTests.PipelineTests test1QueueOverflowDisplacesOldNotGrows]' started.
@@ -56,10 +97,10 @@ Test Case '-[BroVisionCoreTests.PipelineTests test8PauseAndStop]' started.
 Test Case '-[BroVisionCoreTests.PipelineTests test8PauseAndStop]' passed (0.000 seconds).
 Test Case '-[BroVisionCoreTests.PipelineTests test9ErrorIsExplicitNotSubstituted]' started.
 Test Case '-[BroVisionCoreTests.PipelineTests test9ErrorIsExplicitNotSubstituted]' passed (0.000 seconds).
-Test Suite 'PipelineTests' passed at 2026-12-12 22:32:34.283.
+Test Suite 'PipelineTests' passed at 2026-12-12 22:43:13.994.
 	 Executed 10 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
-Test Suite 'BroVisionCorePackageTests.xctest' failed at 2026-12-12 22:32:34.283.
-	 Executed 39 tests, with 1 failure (0 unexpected) in 0.271 (0.277) seconds
-Test Suite 'All tests' failed at 2026-12-12 22:32:34.283.
-	 Executed 39 tests, with 1 failure (0 unexpected) in 0.271 (0.287) seconds
+Test Suite 'BroVisionCorePackageTests.xctest' failed at 2026-12-12 22:43:13.994.
+	 Executed 39 tests, with 1 failure (0 unexpected) in 0.304 (0.310) seconds
+Test Suite 'All tests' failed at 2026-12-12 22:43:13.994.
+	 Executed 39 tests, with 1 failure (0 unexpected) in 0.304 (0.317) seconds
 ✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
